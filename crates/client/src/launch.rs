@@ -671,18 +671,23 @@ pub fn swap_begin(token: &str, dll: &Path, is64: bool, account_id: u32) -> Resul
         pending: Default::default(),
         running: Default::default(),
     });
-    let dll = dll.to_string_lossy().into_owned();
+    let dll64_path = if is64 { Some(dll.to_path_buf()) } else { steamclient_dll(true) };
+    let dll32_path = if !is64 { Some(dll.to_path_buf()) } else { steamclient_dll(false) };
     let pid = std::process::id();
-    win::set_string(ACTIVE, if is64 { "SteamClientDll64" } else { "SteamClientDll" }, &dll)?;
+    if let Some(p) = dll64_path {
+        let s = p.to_string_lossy().into_owned();
+        win::set_string(ACTIVE, "SteamClientDll64", &s)?;
+        state.ours.dll64 = Some(s);
+    }
+    if let Some(p) = dll32_path {
+        let s = p.to_string_lossy().into_owned();
+        win::set_string(ACTIVE, "SteamClientDll", &s)?;
+        state.ours.dll32 = Some(s);
+    }
     win::set_dword(ACTIVE, "pid", pid)?;
     win::set_dword(ACTIVE, "ActiveUser", account_id)?;
     state.ours.pid = Some(pid);
     state.ours.user = Some(account_id);
-    if is64 {
-        state.ours.dll64 = Some(dll);
-    } else {
-        state.ours.dll32 = Some(dll);
-    }
     state.pending.insert(token.to_string());
     state.running.insert(token.to_string());
     Ok(())
@@ -702,10 +707,7 @@ pub fn swap_loaded(token: &str) {
 fn swap_loaded_registry(token: &str) {
     let mut swap = SWAP.lock().unwrap();
     let Some(s) = swap.as_mut() else { return };
-    if !s.pending.remove(token) || !s.pending.is_empty() {
-        return;
-    }
-    restore_dll(s);
+    s.pending.remove(token);
 }
 
 /// One of our games closed.
@@ -722,9 +724,6 @@ fn swap_exited_registry(token: &str) {
     let Some(s) = swap.as_mut() else { return };
     s.pending.remove(token);
     s.running.remove(token);
-    if s.pending.is_empty() {
-        restore_dll(s);
-    }
     if s.running.is_empty() {
         restore_all(s);
         *swap = None;

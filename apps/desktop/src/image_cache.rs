@@ -272,11 +272,6 @@ impl BytesLoader for ImageCache {
                 attempt += 1;
             };
             match sent {
-                Ok(resp) if resp.remote_addr().is_some_and(|a| !is_public_ip(a.ip())) => {
-                    if saved.is_none() {
-                        done(failed(format!("{}blocked non-public image host", ui::widgets::GONE)));
-                    }
-                }
                 Ok(resp) if resp.status() == reqwest::StatusCode::NOT_MODIFIED => {
                     // Still current: mark it fresh again.
                     if let Ok(f) = std::fs::File::options().append(true).open(&path) {
@@ -424,7 +419,6 @@ fn is_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
         || ip.is_unspecified()
         || a == 0
         || (a == 100 && (b & 0b1100_0000) == 64)
-        || (a == 198 && (b & 0b1111_1110) == 18)
         || a >= 240)
 }
 
@@ -645,5 +639,6 @@ mod ssrf_tests {
         assert!(validate_image_url("http://0177.0.0.1/a.png").is_err());
         assert!(resolve_public_addrs("127.0.0.1").is_err());
         assert!(resolve_public_addrs("169.254.169.254").is_err());
+        assert!(is_public_ipv4(std::net::Ipv4Addr::new(198, 18, 0, 1)));
     }
 }
