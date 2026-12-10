@@ -2695,26 +2695,31 @@ pub mod art {
         }
     }
 
-    /// The newer address when app info gave one, else the classic one.
-    fn url(id: AppId, file: &str) -> String {
-        let known = PATHS.read().ok().and_then(|m| m.as_ref()?.get(&(id, file.to_string())).cloned());
-        match known {
-            Some(path) => format!("{ASSETS}/{id}/{path}"),
-            None => format!("{CDN}/{id}/{file}"),
+    /// The newer address when app info gave one (trying `files` in order), else the classic one.
+    fn url_any(id: AppId, files: &[&str]) -> String {
+        if let Ok(map) = PATHS.read()
+            && let Some(m) = map.as_ref()
+        {
+            for &file in files {
+                if let Some(path) = m.get(&(id, file.to_string())) {
+                    return format!("{ASSETS}/{id}/{path}");
+                }
+            }
         }
+        format!("{CDN}/{id}/{}", files[0])
     }
 
     pub fn header(id: AppId) -> String {
-        url(id, "header.jpg")
+        url_any(id, &["header.jpg", "library_header.jpg", "library_header_2x.jpg"])
     }
     pub fn capsule(id: AppId) -> String {
-        url(id, "library_600x900.jpg")
+        url_any(id, &["library_600x900.jpg", "library_capsule.jpg", "library_capsule_2x.jpg", "library_600x900_2x.jpg"])
     }
     pub fn hero(id: AppId) -> String {
-        url(id, "library_hero.jpg")
+        url_any(id, &["library_hero.jpg", "library_hero_2x.jpg"])
     }
     pub fn logo(id: AppId) -> String {
-        url(id, "logo.png")
+        url_any(id, &["logo.png", "logo_2x.png"])
     }
     pub fn icon(id: AppId, hash: &str) -> String {
         format!("https://shared.akamai.steamstatic.com/community_assets/images/apps/{id}/{hash}.jpg")
@@ -2821,6 +2826,15 @@ mod steam_id_tests {
             ..Default::default()
         };
         assert_eq!(fallback.join_args().as_deref(), Some("+connect_lobby 42"));
+    }
+
+    #[test]
+    fn art_capsule_falls_back_to_library_capsule_jpg() {
+        super::art::remember(2807960, "5efba891/library_capsule.jpg");
+        assert_eq!(
+            super::art::capsule(2807960),
+            "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2807960/5efba891/library_capsule.jpg"
+        );
     }
 }
 

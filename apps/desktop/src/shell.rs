@@ -20,8 +20,9 @@ pub fn show(app: &mut SteamApp, ui: &mut Ui, actions: &mut Vec<Action>) {
     let t = app.prefs.theme.clone();
     let lay = t.layout.clone();
 
+    let top_h = lay.top_bar_height.max(74.0);
     egui::Panel::top("topbar")
-        .exact_size(lay.top_bar_height)
+        .exact_size(top_h)
         .resizable(false)
         .frame(egui::Frame::new())
         .show(ui, |ui| {
@@ -112,14 +113,14 @@ fn nav_items(app: &SteamApp) -> Vec<(String, String, String)> {
     let mut tabs = Vec::new();
     // Community is the Community home; the friends page ("community") is
     // reached from the Friends button, not as a section.
-    let order = ["store", crate::builtin::community_home::PAGE, "profile", "library"];
+    let order = ["store", "library", crate::builtin::community_home::PAGE, "profile"];
     for id in order {
         if let Some(p) = pages.iter().find(|p| p.id == id && p.placement == Placement::Main) {
             let label = if id == "profile" && !name.is_empty() { name.clone() } else { i18n::tr_dyn(&p.title) };
             tabs.push((p.id.clone(), label, p.icon.clone()));
         }
     }
-    if pages.iter().any(|p| p.id == "downloads") {
+    if app.prefs.theme.layout.nav == NavPosition::Left && pages.iter().any(|p| p.id == "downloads") {
         tabs.push(("downloads".into(), t!("Downloads").to_string(), icons::DOWNLOAD.to_string()));
     }
     for p in pages.iter().filter(|p| p.placement == Placement::Main && !order.contains(&p.id.as_str()) && p.id != "community") {
@@ -231,34 +232,60 @@ fn current_section(app: &SteamApp) -> String {
 /// always get what's left, spacing out as the window widens.
 fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
     let full = ui.max_rect();
-    // Empty parts of the bar move the window (we draw our own title bar).
-    crate::chrome::drag_area(ui, full, true);
     let wide = full.width() >= 1400.0;
+    let menu_h = 32.0;
+    let menu_rect = Rect::from_min_max(full.min, egui::pos2(full.right(), (full.top() + menu_h).min(full.bottom())));
+    let nav_rect = Rect::from_min_max(egui::pos2(full.left(), menu_rect.bottom()), full.max);
 
-    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(Layout::right_to_left(Align::Center)));
-    {
-        let ui = &mut right;
-        ui.spacing_mut().item_spacing.x = 10.0;
-        crate::chrome::window_buttons(ui, t, t.layout.top_bar_height, true);
+    // Upper Steam menu & utility row (`Steam | Вид | Друзья | Справка ... account & window buttons`).
+    crate::chrome::drag_area(ui, menu_rect, true);
+    let mut upper_right = ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(Layout::right_to_left(Align::Center)));
+    let upper_right_edge = {
+        let ui = &mut upper_right;
+        ui.spacing_mut().item_spacing.x = 6.0;
+        crate::chrome::window_buttons(ui, t, menu_h, true);
         if !crate::chrome::system_frame() {
             ui.add_space(4.0);
         }
-        view_menu(app, ui, t, actions);
-        help_menu(app, ui, t, actions);
-        ui.add_space(8.0);
         account_menu(app, ui, t, actions, wide);
         notifications_button(app, ui, t, actions);
         let unread = app.state.total_unread();
-        // Friends & Chat is its own window, like Steam's.
         if w::bar_button(ui, t, icons::USERS, t!("Friends & Chat"), app.friends_window.open, unread).clicked() {
             app.friends_window.raise();
         }
         crate::offline_ui::badge(app, ui, t);
+        ui.min_rect().left() - 12.0
+    };
+    let upper_left_rect = Rect::from_min_max(menu_rect.min, egui::pos2(upper_right_edge.max(menu_rect.left()), menu_rect.bottom()));
+    if upper_left_rect.width() >= 140.0 {
+        let mut upper_left = ui.new_child(egui::UiBuilder::new().max_rect(upper_left_rect).layout(Layout::left_to_right(Align::Center)));
+        let ui = &mut upper_left;
+        ui.set_clip_rect(upper_left_rect.intersect(ui.clip_rect()));
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_space(t.padding_of(&t.components.top_bar).x.max(10.0));
+        crate::chrome::traffic_light_space(ui);
+        app_menu(app, ui, t, actions);
+        view_menu(app, ui, t, actions);
+        if text_menu_button(ui, t, t!("Friends"), false).clicked() {
+            app.friends_window.raise();
+        }
+        help_menu(app, ui, t, actions);
+    }
+
+    // Lower Steam navigation row (`< >  STORE  LIBRARY  COMMUNITY  PROFILE ... Search`).
+    if nav_rect.height() < 12.0 {
+        return;
+    }
+    crate::chrome::drag_area(ui, nav_rect, true);
+    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(nav_rect).layout(Layout::right_to_left(Align::Center)));
+    {
+        let ui = &mut right;
+        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.add_space(12.0);
         if t.layout.search == SearchPlace::TopBar {
-            ui.add_space(t.spacing.sm);
-            let room = ui.available_width() - 420.0;
-            if room >= 160.0 {
-                global_search(app, ui, t, actions, room.min(300.0), false);
+            let room = ui.available_width() - 480.0;
+            if room >= 150.0 {
+                global_search(app, ui, t, actions, room.min(240.0), false);
             } else if w::icon_button(ui, t, icons::SEARCH, t!("Search"), false, 0).clicked() {
                 actions.push(Action::Navigate { page: "store".into(), arg: None });
             }
@@ -266,7 +293,7 @@ fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     }
     let right_edge = right.min_rect().left() - 16.0;
 
-    let left_rect = Rect::from_min_max(full.min, egui::pos2(right_edge.max(full.left()), full.bottom()));
+    let left_rect = Rect::from_min_max(nav_rect.min, egui::pos2(right_edge.max(nav_rect.left()), nav_rect.bottom()));
     // The window is briefly small while it grows after sign-in: nothing
     // fits on the left then (and laying it out would go negative).
     if left_rect.width() < 160.0 {
@@ -276,8 +303,7 @@ fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     let ui = &mut left;
     ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
     ui.spacing_mut().item_spacing.x = 0.0;
-    ui.add_space(t.padding_of(&t.components.top_bar).x.max(14.0));
-    crate::chrome::traffic_light_space(ui);
+    ui.add_space(t.padding_of(&t.components.top_bar).x.max(10.0));
     let back = !app.back.is_empty();
     if nav_arrow(ui, t, icons::CARET_LEFT, t!("Back"), back).clicked() && back {
         app.go_back();
@@ -286,8 +312,7 @@ fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     if nav_arrow(ui, t, icons::CARET_RIGHT, t!("Forward"), fwd).clicked() && fwd {
         app.go_forward();
     }
-    ui.add_space(14.0);
-    app_menu(app, ui, t, actions);
+    ui.add_space(10.0);
 
     // The sections across the bar, unless the theme puts them in a column
     // on the left.
@@ -300,8 +325,7 @@ fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     let plugin_pages: Vec<_> = pages.iter().filter(|p| p.placement == Placement::Apps).collect();
     let plugins_label = format!("{} {}", t!("Plugins"), icons::CARET_DOWN);
 
-    // Spread the sections out: 66 px apart in the design, closer (and a
-    // size smaller) when the window is narrow.
+    // Compact left-aligned Steam section spacing, narrowing gracefully on small windows.
     let room = ui.available_width() - 8.0;
     let section = &t.components.section_tab;
     let family = t.font_of(section).family;
@@ -310,9 +334,6 @@ fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
         let caps = |l: &str| if section.uppercase { l.to_uppercase() } else { l.to_string() };
         let width = |l: &str| ui.painter().layout_no_wrap(caps(l), egui::FontId::new(size, family.clone()), t.text).size().x + pad;
         let mut sum: f32 = tabs.iter().map(|(_, l)| width(l)).sum();
-        if tabs.iter().any(|(id, _)| id == "downloads") {
-            sum += downloads_extra(app);
-        }
         if !plugin_pages.is_empty() {
             sum += width(&plugins_label);
         }
@@ -322,31 +343,26 @@ fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     let full_size = t.font_of(section).size;
     let mut size = full_size;
     let mut used = measure(&tabs, size);
-    if room - used < count(&tabs) * 22.0 {
-        size = (full_size * 0.82).round();
+    if room - used < count(&tabs) * 14.0 {
+        size = (full_size * 0.85).round();
         used = measure(&tabs, size);
     }
-    // Still too narrow: your profile and Downloads are also in the account
-    // and View menus, so they go first (the open one stays).
-    for drop in ["profile", "downloads"] {
-        if room - used >= count(&tabs) * 14.0 {
-            break;
-        }
-        if current != drop {
-            tabs.retain(|(id, _)| id != drop);
-            used = measure(&tabs, size);
-        }
+    // Still too narrow: your profile is also in the account menu.
+    if room - used < count(&tabs) * 10.0 && current != "profile" {
+        tabs.retain(|(id, _)| id != "profile");
+        used = measure(&tabs, size);
     }
     let count = count(&tabs) as usize;
-    let gap = ((room - used) / count.max(1) as f32).clamp(14.0, 66.0);
+    let gap = ((room - used) / count.max(1) as f32).clamp(10.0, 24.0);
 
-    for (id, label) in &tabs {
-        if ui.available_width() < gap + 40.0 {
+    for (i, (id, label)) in tabs.iter().enumerate() {
+        if ui.available_width() < 40.0 {
             break;
         }
-        ui.add_space(gap);
-        let r = w::section_tab_sized(ui, t, label, current == section_of(id), t.layout.top_bar_height, size);
-        let r = if id == "downloads" { downloads_status(app, ui, t, r) } else { r };
+        if i > 0 {
+            ui.add_space(gap);
+        }
+        let r = w::section_tab_sized(ui, t, label, current == section_of(id), nav_rect.height(), size);
         if r.clicked() {
             actions.push(Action::Navigate { page: id.clone(), arg: None });
         }
@@ -355,7 +371,7 @@ fn top_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>
     if !plugin_pages.is_empty() && ui.available_width() >= gap + 40.0 {
         ui.add_space(gap);
         let active = plugin_pages.iter().any(|p| p.id == app.prefs.page);
-        let resp = w::section_tab_sized(ui, t, &plugins_label, active, t.layout.top_bar_height, size);
+        let resp = w::section_tab_sized(ui, t, &plugins_label, active, nav_rect.height(), size);
         egui::Popup::menu(&resp).width(220.0).show(|ui| {
             for p in &plugin_pages {
                 if w::menu_item(ui, t, &p.icon, &p.title).clicked() {
@@ -551,13 +567,11 @@ fn page_bar(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action
 
 /// A menu in the top bar shown as dim text with a caret ("View ▾").
 fn text_menu_button(ui: &mut Ui, t: &Theme, label: &str, caret: bool) -> egui::Response {
-    // The theme's ghost button, small: dim text, a fill and brighter text
-    // under the pointer.
     let mut c = t.components.button_ghost.clone();
-    c.padding[0] = 8.0;
+    c.padding[0] = 7.0;
     let text = if caret { format!("{label} {}", icons::CARET_DOWN) } else { label.to_string() };
-    let font = egui::FontId::new(sz(t, 15.0), t.font_of(&c).family);
-    w::text_box(ui, t, &c, None, &text, false, t.dense(32.0), Some(font))
+    let font = egui::FontId::new(sz(t, 13.0), t.font_of(&c).family);
+    w::text_box(ui, t, &c, None, &text, false, 26.0, Some(font))
 }
 
 /// "View": other windows and places, like Steam's View menu.
@@ -879,12 +893,16 @@ fn wallet_section(ui: &mut Ui, t: &Theme, pending: i64, currency: i32, actions: 
 /// The logo is the app's menu, like Steam's "Steam" menu. Only the logo,
 /// with no name beside it.
 fn app_menu(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
-    // The theme's icon button look behind the logo.
-    let c = &t.components.icon_button;
-    w::paint_box(ui, t, rect, c, &t.look(c, w::interact(ui, &resp, false)), 0.0);
-    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(rect.center(), vec2(26.0, 26.0))));
-    w::logo(&mut c, t, 26.0);
+    let label = "Steam";
+    let font = w::font(sz(t, 13.0));
+    let galley = ui.painter().layout_no_wrap(label.into(), font.clone(), t.text_dim);
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0 + galley.size().x + 10.0, 26.0), Sense::click());
+    let c = &t.components.button_ghost;
+    let look = t.look(c, w::interact(ui, &resp, false));
+    w::paint_box(ui, t, rect, c, &look, 0.0);
+    let mut logo_ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(18.0, 18.0))));
+    w::logo(&mut logo_ui, t, 18.0);
+    ui.painter().galley(egui::pos2(rect.left() + 26.0, rect.center().y - galley.size().y / 2.0), galley, look.text);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("SteamInRust");
     egui::Popup::menu(&resp).width(300.0).show(|ui| {
         let item = |ui: &mut Ui, icon: &str, label: &str| w::menu_item(ui, t, icon, label).clicked();
@@ -1065,27 +1083,27 @@ fn account_menu(app: &mut SteamApp, ui: &mut Ui, t: &Theme, actions: &mut Vec<Ac
     let color = status_color(t, &me);
     let wallet = app.state.wallet.map(|(b, c)| model::format_money(b, c)).filter(|_| wide);
     // Painted as one fixed-size widget so it behaves inside right-to-left layouts.
-    let name_g = ui.painter().layout_no_wrap(short, w::font(sz(&t, 14.0)), t.text);
-    let wallet_g = wallet.map(|s| ui.painter().layout_no_wrap(s, w::font(sz(&t, 14.0)), t.text_dim));
-    let wallet_w = wallet_g.as_ref().map(|g| g.size().x + 8.0).unwrap_or(0.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(3.0 + 31.0 + 8.0 + name_g.size().x + 8.0 + wallet_w + 24.0, 39.0), Sense::click());
+    let name_g = ui.painter().layout_no_wrap(short, w::font(sz(&t, 13.0)), t.text);
+    let wallet_g = wallet.map(|s| ui.painter().layout_no_wrap(s, w::font(sz(&t, 13.0)), t.text_dim));
+    let wallet_w = wallet_g.as_ref().map(|g| g.size().x + 6.0).unwrap_or(0.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(3.0 + 22.0 + 6.0 + name_g.size().x + 6.0 + wallet_w + 20.0, 28.0), Sense::click());
     // The bar buttons' style (Bg / Highlight in the default theme).
     let style = &t.components.bar_button;
     let look = t.look(style, w::interact(ui, &resp, false));
     w::paint_box(ui, t, rect, style, &look, 0.0);
-    let av = Rect::from_min_size(rect.min + vec2(3.0, 4.0), vec2(31.0, 31.0));
+    let av = Rect::from_min_size(rect.min + vec2(3.0, 3.0), vec2(22.0, 22.0));
     if !w::paint_cover(ui, av, &art::avatar(me.avatar_hash.as_deref()), egui::CornerRadius::same(2)) {
         ui.painter().rect_filled(av, egui::CornerRadius::same(2), t.surface_hover);
     }
     // Your status as a small dot on the picture's corner.
     let dot = av.right_bottom() - vec2(2.0, 2.0);
-    ui.painter().circle_filled(dot, 5.0, t.raised);
-    status_mark(ui.painter(), dot, 3.5, me.state, color);
-    let mut x = av.right() + 8.0;
+    ui.painter().circle_filled(dot, 4.0, t.raised);
+    status_mark(ui.painter(), dot, 3.0, me.state, color);
+    let mut x = av.right() + 6.0;
     let p = ui.painter();
     let name_w = name_g.size().x;
     p.galley(egui::pos2(x, rect.center().y - name_g.size().y / 2.0), name_g, t.text);
-    x += name_w + 8.0;
+    x += name_w + 6.0;
     if let Some(g) = wallet_g {
         p.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, t.text_dim);
     }

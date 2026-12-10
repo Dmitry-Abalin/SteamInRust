@@ -84,9 +84,8 @@ impl Library {
         self.selected = None;
     }
 
-    /// Filters (a popup), recent games and ready to play; off Windows also
-    /// "only games that run here".
-    fn filter_buttons(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
+    /// Filter funnel button with advanced filters popup.
+    fn filter_funnel_button(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
         let n = self.adv.count();
         let tip = if n > 0 { format!("{} ({n})", t!("Filters")) } else { t!("Filters").to_string() };
         let r = w::icon_box(ui, t, icons::FUNNEL, &tip, n > 0 || self.filters_open);
@@ -112,6 +111,12 @@ impl Library {
             self.filters_open = open;
             ui.ctx().request_repaint();
         }
+    }
+
+    /// Filters (a popup), recent games and ready to play; off Windows also
+    /// "only games that run here".
+    fn filter_buttons(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
+        self.filter_funnel_button(ui, t, ctx);
         if w::icon_box(ui, t, icons::CLOCK, t!("Recent games"), self.recent).clicked() {
             self.recent = !self.recent;
         }
@@ -150,31 +155,85 @@ impl Library {
         }
     }
 
-    /// The page bar's controls at the top of the game list, for themes
-    /// without a page bar.
+    /// Compact Steam-style sidebar header (Library button + Collections/News icons,
+    /// quick filter bar + recent/installed/add buttons, search + funnel).
     fn side_controls(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(t.spacing.sm - 2.0, t.spacing.sm - 2.0);
-            for (tab, label) in [(Tab::Home, t!("Home")), (Tab::Collections, t!("Collections")), (Tab::News, t!("News and Updates"))] {
-                if w::chip(ui, t, label, self.tab == tab).clicked() {
-                    self.open_tab(tab);
-                }
+        let width = ui.available_width() - t.spacing.sm;
+        let gap = 4.0;
+        let icon_s = 30.0;
+        // Row 1: wide "Library" button + [Collections] + [News] icon squares.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let home_on = self.tab == Tab::Home && self.selected.is_none();
+            let main_w = (width - (icon_s + gap) * 2.0).max(80.0);
+            let (rect, resp) = ui.allocate_exact_size(vec2(main_w, icon_s), Sense::click());
+            let c = &t.components.button_secondary;
+            let look = t.look(c, w::interact(ui, &resp, home_on));
+            w::paint_box(ui, t, rect, c, &look, if home_on { 1.0 } else { 0.0 });
+            ui.painter().text(
+                pos2(rect.left() + 10.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                t!("Library"),
+                t.typography.body_m.font(),
+                if home_on { t.text } else { look.text },
+            );
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.open_tab(Tab::Home);
+            }
+            if w::icon_box(ui, t, icons::GRID, t!("Collections"), self.tab == Tab::Collections).clicked() {
+                self.open_tab(Tab::Collections);
+            }
+            if w::icon_box(ui, t, icons::BELL, t!("News and Updates"), self.tab == Tab::News).clicked() {
+                self.open_tab(Tab::News);
             }
         });
-        ui.add_space(t.spacing.sm);
-        let width = ui.available_width() - t.spacing.sm;
-        w::search(ui, t, &mut self.search, t!("Search games"), width);
-        ui.add_space(t.spacing.sm);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(t.spacing.sm - 2.0, t.spacing.sm - 2.0);
-            self.filter_buttons(ui, t, ctx);
-            ui.add_space(t.spacing.sm);
-            self.view_buttons(ui, t);
+        ui.add_space(6.0);
+        // Row 2: Filter mode label/toggle + quick action icons (Recent, Ready to play, Add non-Steam).
+        let ready = self.filter == Filter::Installed;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let boxes_w = 34.0 * if model::THIS_OS != "windows" { 4.0 } else { 3.0 };
+            let drop_w = (width - boxes_w - gap * 3.0).max(80.0);
+            let (drect, dresp) = ui.allocate_exact_size(vec2(drop_w, 28.0), Sense::click());
+            let c = &t.components.button_secondary;
+            let look = t.look(c, w::interact(ui, &dresp, ready));
+            w::paint_box(ui, t, drect, c, &look, 0.0);
+            let label = if ready { t!("Ready to play") } else { t!("All games") };
+            ui.painter().text(pos2(drect.left() + 8.0, drect.center().y), Align2::LEFT_CENTER, label, t.typography.body_s.font(), look.text);
+            w::icon_centered(ui.painter(), pos2(drect.right() - 12.0, drect.center().y), icons::CARET_DOWN, 11.0, look.icon);
+            if dresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.filter = if ready { Filter::All } else { Filter::Installed };
+            }
+            if w::icon_box(ui, t, icons::CLOCK, t!("Recent games"), self.recent).clicked() {
+                self.recent = !self.recent;
+            }
+            if w::icon_box(ui, t, icons::PLAY, t!("Ready to play"), ready).clicked() {
+                self.filter = if ready { Filter::All } else { Filter::Installed };
+            }
+            if model::THIS_OS != "windows" {
+                let os = model::THIS_OS;
+                let on = self.adv.systems.len() == 1 && self.adv.systems.contains(os);
+                let icon = if os == "macos" { icons::APPLE } else { icons::LINUX };
+                if w::icon_box(ui, t, icon, t!("Filter by platform"), on).clicked() {
+                    self.adv.systems.clear();
+                    if !on {
+                        self.adv.systems.insert(os);
+                    }
+                }
+            }
             if w::icon_box(ui, t, icons::PLUS, t!("Add a non-Steam game"), false).clicked() {
                 self.adding = Some(super::CustomGame::default());
             }
         });
-        ui.add_space(t.spacing.md);
+        ui.add_space(6.0);
+        // Row 3: Search box + Filters funnel button on the right.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let search_w = (width - 34.0 - gap).max(90.0);
+            w::search(ui, t, &mut self.search, t!("Search games"), search_w);
+            self.filter_funnel_button(ui, t, ctx);
+        });
+        ui.add_space(t.spacing.sm);
     }
 
     // ---------- the game list beside the page ----------
@@ -291,15 +350,15 @@ impl Library {
     /// The Collections tab's list: New Collection, then each collection as
     /// a group that opens and closes (Figma "Component 3" `368:14735`).
     fn side_collections(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx, width: f32) {
-        let c = &t.components.button_secondary;
-        let (r, resp) = ui.allocate_exact_size(vec2(width, (t.height_of(c, 40.0) * 0.78).round()), Sense::click());
+        let c = &t.components.button_ghost;
+        let (r, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
         let look = t.look(c, w::interact(ui, &resp, false));
         w::paint_box(ui, t, r, c, &look, 0.0);
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("+ {}", t!("New Collection")), t.typography.body_m.font(), look.text);
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("+ {}", t!("New Collection")), t.typography.body_s.font(), look.text);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.naming = Some((None, String::new(), Vec::new()));
         }
-        ui.add_space(t.spacing.sm);
+        ui.add_space(t.spacing.xs);
         let (state, local) = (ctx.state, ctx.local);
         let groups = self.groups(state, local);
         let mut remove = None;
@@ -313,15 +372,16 @@ impl Library {
                 .inner_margin(Margin::symmetric(0, if open { t.spacing.xs as i8 } else { 0 }));
             frame.show(ui, |ui| {
                 ui.set_width(width);
-                let (hr, hresp) = ui.allocate_exact_size(vec2(width, t.dense(38.0)), Sense::click());
+                let (hr, hresp) = ui.allocate_exact_size(vec2(width, t.dense(30.0)), Sense::click());
                 let hover = ui.ctx().animate_bool_with_time(hresp.id, hresp.hovered(), 0.1);
                 if hover > 0.0 {
                     let look = t.look(&t.components.game_row, ui::theme::Interact { hover, ..Default::default() });
                     w::paint_box(ui, t, hr, &t.components.game_row, &look, 0.0);
                 }
                 let pad = t.spacing.md;
-                ui.painter().text(pos2(hr.left() + pad, hr.center().y), Align2::LEFT_CENTER, title.to_uppercase(), t.typography.body_l.font(), t.text);
-                w::icon_centered(ui.painter(), pos2(hr.right() - pad - 8.0, hr.center().y), if open { icons::CARET_UP } else { icons::CARET_DOWN }, t.typography.body_l.size, w::mix(t.text_dim, t.text, hover));
+                let heading = format!("{} ({})", title.to_uppercase(), games.len());
+                ui.painter().text(pos2(hr.left() + pad, hr.center().y), Align2::LEFT_CENTER, heading, t.typography.body_m.font(), t.text_dim);
+                w::icon_centered(ui.painter(), pos2(hr.right() - pad - 8.0, hr.center().y), if open { icons::CARET_UP } else { icons::CARET_DOWN }, t.typography.body_m.size, w::mix(t.text_dim, t.text, hover));
                 let hresp = hresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if hresp.clicked() && !self.collapsed.remove(key) {
                     self.collapsed.insert(key.clone());

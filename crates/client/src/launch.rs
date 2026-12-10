@@ -930,9 +930,20 @@ pub fn run_through_steam(app_id: AppId, args: &LaunchArgs, steam_id: u64, offlin
     let mut cmd = Command::new(&exe);
     cmd.arg("-applaunch").arg(app_id.to_string()).args(split_args(&args.user)).args(&connect);
     quiet(&mut cmd).spawn().map_err(|e| format!("Couldn't ask Steam to start the game: {e}"))?;
-    // Steam may update the game first; give it a while.
-    if !wait_until(Duration::from_secs(600), || app_running(app_id)) {
-        return Err("Steam didn't start the game. Check the Steam window for a message.".into());
+    // Steam may update the game first; give it a while, but bail out immediately
+    // if official Steam itself was closed so we don't lock the game as "running".
+    let wait_started = Instant::now();
+    loop {
+        if app_running(app_id) {
+            break;
+        }
+        if wait_started.elapsed() >= Duration::from_secs(5) && !steam_running() {
+            return Err("Steam closed before starting the game.".into());
+        }
+        if wait_started.elapsed() >= Duration::from_secs(600) {
+            return Err("Steam didn't start the game. Check the Steam window for a message.".into());
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
     started();
     while app_running(app_id) {
