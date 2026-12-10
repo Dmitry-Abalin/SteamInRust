@@ -794,7 +794,13 @@ async fn online(
                     if let Some(dir) = st.official.get(&app_id).cloned() {
                         tokio::task::spawn_blocking(move || launch::kill_in_folder(&dir));
                     } else if let Some(pid) = st.running.get(&app_id).copied() {
-                        tokio::task::spawn_blocking(move || launch::kill_tree(pid));
+                        let dir = st.launched_dirs.get(&app_id).cloned();
+                        tokio::task::spawn_blocking(move || {
+                            launch::kill_tree(pid);
+                            if let Some(dir) = dir {
+                                launch::kill_in_folder(&dir);
+                            }
+                        });
                     }
                 }
                 Some(Command::ForgetAccount { account }) => store::remove(&account),
@@ -3083,8 +3089,9 @@ impl Online {
         }
         sink(Event::GameStarted { app_id });
         let tx = exit_tx.clone();
+        let wait_dir = dir.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            let _ = tx.send(launch::wait(app_id, child));
+            let _ = tx.send(launch::wait(app_id, child, &wait_dir));
         });
         Ok(())
     }

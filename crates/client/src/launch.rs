@@ -612,8 +612,22 @@ pub fn kill_in_folder(dir: &Path) {
     }
 }
 
-pub fn wait(app_id: AppId, mut child: Child) -> AppId {
+pub fn wait(app_id: AppId, mut child: Child, dir: &Path) -> AppId {
     let _ = child.wait();
+    #[cfg(windows)]
+    {
+        for _ in 0..4 {
+            if !win::processes_in(dir).is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        while !win::processes_in(dir).is_empty() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = dir;
     app_id
 }
 

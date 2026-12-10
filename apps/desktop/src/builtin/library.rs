@@ -163,8 +163,8 @@ struct CloudHold {
 /// The page bar's tabs.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
-    #[default]
     Home,
+    #[default]
     Collections,
     News,
 }
