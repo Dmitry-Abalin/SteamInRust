@@ -910,7 +910,8 @@ pub fn run_through_steam(app_id: AppId, args: &LaunchArgs, steam_id: u64, offlin
     if offline && !steam_running() && remembered_account(steam_id).is_none() {
         return Err("This game uses anti-cheat and runs through the official Steam client. Steam can only start offline for an account it remembers: sign in to Steam once with \"Remember me\" while online.".into());
     }
-    if !steam_running() {
+    let started_by_us = !steam_running();
+    if started_by_us {
         start_steam(&exe, steam_id, offline)?;
     }
     if !wait_until(Duration::from_secs(20), signed_in) && win::reg_dword(ACTIVE, "ActiveUser").unwrap_or(0) == 0 {
@@ -928,7 +929,7 @@ pub fn run_through_steam(app_id: AppId, args: &LaunchArgs, steam_id: u64, offlin
     }
     restore_login_user();
     let mut cmd = Command::new(&exe);
-    cmd.arg("-applaunch").arg(app_id.to_string()).args(split_args(&args.user)).args(&connect);
+    cmd.arg("-silent").arg("-applaunch").arg(app_id.to_string()).args(split_args(&args.user)).args(&connect);
     quiet(&mut cmd).spawn().map_err(|e| format!("Couldn't ask Steam to start the game: {e}"))?;
     // Steam may update the game first; give it a while, but bail out immediately
     // if official Steam itself was closed so we don't lock the game as "running".
@@ -949,6 +950,13 @@ pub fn run_through_steam(app_id: AppId, args: &LaunchArgs, steam_id: u64, offlin
     while app_running(app_id) {
         std::thread::sleep(Duration::from_secs(2));
     }
+    if started_by_us {
+        std::thread::sleep(Duration::from_secs(1));
+        if steam_running() && win::reg_dword("Software\\Valve\\Steam", "RunningAppID").unwrap_or(0) == 0 {
+            tracing::info!("game exited; shutting down official Steam started by SteamInRust");
+            let _ = quiet(Command::new(&exe).arg("-shutdown")).spawn();
+        }
+    }
     Ok(())
 }
 
@@ -957,7 +965,7 @@ fn start_steam(exe: &Path, steam_id: u64, offline: bool) -> Result<(), String> {
         Some(account) => tracing::info!("starting the official Steam client in the background, signed in as {account}"),
         None => tracing::info!("starting the official Steam client in the background (it doesn't remember this account)"),
     }
-    quiet(Command::new(exe).arg("-silent")).spawn().map_err(|e| format!("Couldn't start Steam: {e}"))?;
+    quiet(Command::new(exe).args(["-silent", "-vrdisable", "-no-dwrite", "-noverifyfiles"])).spawn().map_err(|e| format!("Couldn't start Steam: {e}"))?;
     if !wait_until(Duration::from_secs(90), steam_running) {
         return Err("Steam didn't start. Open Steam yourself, then press Play again.".into());
     }
