@@ -90,21 +90,39 @@ pub fn number(n: u32) -> String {
     out
 }
 
-/// The post's main picture and its height for `width`.
-fn picture(p: &Post, width: f32) -> Option<(String, f32)> {
-    let url = match p.kind {
-        PostKind::Review | PostKind::Status | PostKind::Achievement | PostKind::Other => return None,
-        // A purchase shows the game's header, not Steam's small capsule.
-        PostKind::Purchase if p.app_id != 0 => art::header(p.app_id),
-        PostKind::Guide => return None,
-        _ => p.images.first()?.clone(),
+/// The post's candidate pictures and its height for `width`.
+fn picture(p: &Post, width: f32) -> Option<(Vec<String>, f32)> {
+    let urls = match p.kind {
+        PostKind::Review | PostKind::Status | PostKind::Achievement | PostKind::Other | PostKind::Guide => return None,
+        // Try the app header first, then fall back to any image Steam put in the feed HTML.
+        PostKind::Purchase => {
+            let mut out = Vec::new();
+            if p.app_id != 0 {
+                out.push(art::header(p.app_id));
+            }
+            for u in &p.images {
+                if !out.contains(u) {
+                    out.push(u.clone());
+                }
+            }
+            if out.is_empty() {
+                return None;
+            }
+            out
+        }
+        _ => {
+            if p.images.is_empty() {
+                return None;
+            }
+            p.images.clone()
+        }
     };
     let ratio = match p.kind {
         PostKind::Purchase => 215.0 / 460.0,
         PostKind::Announcement => 0.45,
         _ => 402.0 / 737.0,
     };
-    Some((url, (width * ratio).round()))
+    Some((urls, (width * ratio).round()))
 }
 
 /// A rough height for a post before it was drawn once (the masonry then
@@ -285,9 +303,10 @@ fn body(ui: &mut Ui, t: &Theme, p: &Post, width: f32) -> Option<Click> {
             });
         }
         _ => {
-            if let Some((url, h)) = picture(p, width) {
+            if let Some((urls, h)) = picture(p, width) {
                 let (r, resp) = ui.allocate_exact_size(vec2(width, h), Sense::click());
-                if ui.is_rect_visible(r) && !w::paint_cover(ui, r, &url, t.corner_small()) {
+                let refs: Vec<&str> = urls.iter().map(String::as_str).collect();
+                if ui.is_rect_visible(r) && !w::paint_cover_first(ui, r, &refs, t.corner_small()) {
                     w::skeleton(ui, t, r, t.corner_small());
                 }
                 if matches!(p.kind, PostKind::Video | PostKind::Broadcast) {
@@ -558,10 +577,10 @@ mod tests {
     #[test]
     fn pictures_follow_the_kind() {
         let shot = Post { kind: PostKind::Screenshot, images: vec!["https://x/a.jpg".into()], ..Default::default() };
-        assert_eq!(picture(&shot, 737.0).map(|(u, h)| (u, h as u32)), Some(("https://x/a.jpg".to_string(), 402)));
+        assert_eq!(picture(&shot, 737.0).map(|(u, h)| (u, h as u32)), Some((vec!["https://x/a.jpg".to_string()], 402)));
         let review = Post { kind: PostKind::Review, images: vec!["https://x/a.jpg".into()], ..Default::default() };
         assert!(picture(&review, 700.0).is_none());
-        let bought = Post { kind: PostKind::Purchase, app_id: 620, ..Default::default() };
-        assert_eq!(picture(&bought, 460.0).map(|(u, _)| u), Some(art::header(620)));
+        let bought = Post { kind: PostKind::Purchase, app_id: 620, images: vec!["https://x/cap.jpg".into()], ..Default::default() };
+        assert_eq!(picture(&bought, 460.0).map(|(u, _)| u), Some(vec![art::header(620), "https://x/cap.jpg".to_string()]));
     }
 }

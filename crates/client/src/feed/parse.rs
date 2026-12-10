@@ -485,7 +485,10 @@ fn img_srcs(html: &str) -> Vec<String> {
         if tag.contains("class=\"emoticon\"") {
             continue;
         }
-        let src = attr(tag, "src").or_else(|| attr(tag, "srcset").map(|s| s.split_whitespace().next().unwrap_or_default().to_string()));
+        let src = attr(tag, "src")
+            .or_else(|| attr(tag, "data-src"))
+            .or_else(|| attr(tag, "srcset").map(|s| s.split_whitespace().next().unwrap_or_default().to_string()))
+            .map(|s| decode(&s));
         if let Some(s) = src.filter(|s| s.starts_with("https://")) {
             out.push(s);
         }

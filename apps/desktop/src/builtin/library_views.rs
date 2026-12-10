@@ -160,13 +160,13 @@ impl Library {
     fn side_controls(&mut self, ui: &mut Ui, t: &Theme, ctx: &mut Ctx) {
         let width = ui.available_width() - t.spacing.sm;
         let gap = 4.0;
-        let icon_s = 30.0;
+        let box_w = t.height_of(&t.components.icon_box, 40.0);
         // Row 1: wide "Library" button + [Collections] + [News] icon squares.
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             let home_on = self.tab == Tab::Home && self.selected.is_none();
-            let main_w = (width - (icon_s + gap) * 2.0).max(80.0);
-            let (rect, resp) = ui.allocate_exact_size(vec2(main_w, icon_s), Sense::click());
+            let main_w = (width - (box_w + gap) * 2.0).max(60.0);
+            let (rect, resp) = ui.allocate_exact_size(vec2(main_w, box_w), Sense::click());
             let c = &t.components.button_secondary;
             let look = t.look(c, w::interact(ui, &resp, home_on));
             w::paint_box(ui, t, rect, c, &look, if home_on { 1.0 } else { 0.0 });
@@ -192,9 +192,9 @@ impl Library {
         let ready = self.filter == Filter::Installed;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            let boxes_w = 34.0 * if model::THIS_OS != "windows" { 4.0 } else { 3.0 };
-            let drop_w = (width - boxes_w - gap * 3.0).max(80.0);
-            let (drect, dresp) = ui.allocate_exact_size(vec2(drop_w, 28.0), Sense::click());
+            let boxes_n = if model::THIS_OS != "windows" { 4.0 } else { 3.0 };
+            let drop_w = (width - (box_w + gap) * boxes_n).max(60.0);
+            let (drect, dresp) = ui.allocate_exact_size(vec2(drop_w, box_w), Sense::click());
             let c = &t.components.button_secondary;
             let look = t.look(c, w::interact(ui, &dresp, ready));
             w::paint_box(ui, t, drect, c, &look, 0.0);
@@ -229,7 +229,7 @@ impl Library {
         // Row 3: Search box + Filters funnel button on the right.
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            let search_w = (width - 34.0 - gap).max(90.0);
+            let search_w = (width - box_w - gap).max(80.0);
             w::search(ui, t, &mut self.search, t!("Search games"), search_w);
             self.filter_funnel_button(ui, t, ctx);
         });
